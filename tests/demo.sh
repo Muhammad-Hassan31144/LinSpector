@@ -1,101 +1,110 @@
 #!/usr/bin/env bash
-# Reproduce the v1.7.0 report with fictional inputs. Never source the whole script.
+# Exercise the real report code with synthetic inputs only.
 set -eu
 export LC_ALL=C
-shopt -u lastpipe
 script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/Linspector.sh"
 bash -n "$script"
+# shellcheck source=../Linspector.sh
+source "$script"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
 
-# Load only the two renderers and three inventory helpers. All data
-# providers below are fixtures, including the clock and machine name.
-definitions=$(sed -nE '/^(store_version|get_ssh_version|get_systemd_version|version_inventory_report|privilege_escalation_summary)\(\) \{$/,/^\}$/p' "$script")
-if [[ $(grep -c '^}' <<< "$definitions") != 5 ]] || grep -q '^while getopts' <<< "$definitions"; then
-    echo 'Unexpected function layout. Review the fixture before running.' >&2
-    exit 1
-fi
-source /dev/stdin <<< "$definitions"
-for name in store_version get_ssh_version get_systemd_version version_inventory_report privilege_escalation_summary; do
-    declare -F "$name" >/dev/null || { echo "Missing renderer dependency: $name" >&2; exit 1; }
-done
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+require_line() {
+    grep -Fxq -- "$2" <<< "$1" || fail "Missing line: $2"
+}
 
 QUIET_MODE=1
 INSPECT_VERSIONS=1
-declare -A VERSION_INVENTORY=()
 pause() { :; }
 hostname() { echo sample-host; }
 date() { echo 2025-12-30; }
-collect_all_versions() {
-    store_version "Python3" "3.12.3" "python3 --version"
-    store_version "Bash" "5.2.21" "bash --version"
-    store_version "Missing" "" "unavailable"
-}
-
-# One synthetic message travels through a pipeline. Another uses the
-# unpiped caller's return convention from Linspector.sh lines 1262–1278.
-analyze_sudo_exploits() {
-    if [[ $scenario == pipeline ]]; then
-        echo '[CRITICAL] Sample A'
-        echo 'Supporting detail A'
-        ((PRIVESC_FINDINGS += 1))
-    fi
-    return 1
-}
-analyze_suid_exploits() {
-    if [[ $scenario == status ]]; then
-        echo '[HIGH] Sample B'
-        ((PRIVESC_FINDINGS += 1))
-    fi
-    return 1
-}
-analyze_container_breakouts() { return 1; }
-analyze_path_hijacking() { return 1; }
-analyze_capabilities() { return 1; }
-analyze_writable_files() { return 1; }
-analyze_cron_vectors() { return 1; }
-analyze_nfs_exploits() { return 1; }
-analyze_kernel_vulns() { return 1; }
-
-require_line() {
-    if ! grep -Fq -- "$2" <<< "$1"; then
-        printf 'Expected v1.7.0 output missing: %s\n' "$2" >&2
-        exit 1
-    fi
-}
-
-printf 'Synthetic inventory\n'
-inventory=$(version_inventory_report)
-require_line "$inventory" 'Total components found: 2'
-expected_rows=$(printf '%-20s | %-15s | %s\n' Bash 5.2.21 'bash --version' Python3 3.12.3 'python3 --version')
-require_line "$inventory" 'bash --version'
-[[ $inventory == *"$expected_rows"* && $inventory != *'Missing'* ]]
-grep -E '^(COMPONENT|Bash|Python3|Total components)' <<< "$inventory"
-
-# Supply sample version strings without calling any installed services.
-ssh() { echo 'OpenSSH_9.6p1, example'; }
-sshd() { :; }
+ssh() { echo 'OpenSSH_9.6p1, example' >&2; }
+sshd() { echo 'OpenSSH_9.7p12, example' >&2; }
 systemctl() { echo 'systemd 255 (255.4)'; }
-get_ssh_version >/dev/null
-get_systemd_version >/dev/null
-[[ ${VERSION_INVENTORY["OpenSSH Client"]} == '9.6p|ssh -V' ]]
-[[ ${VERSION_INVENTORY[systemd]} == $'255\n255\n4|systemctl --version' ]]
-printf '\nReproduced: OpenSSH 9.6p1 became 9.6p and one systemd value spans three lines.\n'
+collect_all_versions() {
+    store_version Python3 3.12.3 'python3 --version'
+    store_version Bash 5.2.21 'bash --version'
+    store_version Missing '' 'unavailable'
+    get_ssh_version >/dev/null
+    get_systemd_version >/dev/null
+}
 
-# These assertions document defects in a specific revision. If the renderer
-# changes, review the observations before updating the expected output.
-for scenario in pipeline status; do
-    summary=$(privilege_escalation_summary)
-    summary=$(sed -E 's/\x1B\[[0-9;]*m//g' <<< "$summary")
-    if [[ $scenario == pipeline ]]; then
-        require_line "$summary" '[CRITICAL] Sample A'
-        require_line "$summary" 'Total findings: 0'
-        [[ $summary != *'Supporting detail A'* ]]
-        printf '\nReproduced: lost count and missing detail\n'
-        grep -E 'Sample A|Total findings:' <<< "$summary"
-    else
-        require_line "$summary" '[HIGH] Sample B'
-        require_line "$summary" 'No high priority findings'
-        require_line "$summary" 'Total findings: 1'
-        printf '\nReproduced: contradictory section status\n'
-        grep -E 'Sample B|No high priority findings|Total findings:' <<< "$summary"
-    fi
+inventory=$(version_inventory_report)
+expected=$(printf '%-20s | %-15s | %s\n' \
+    Bash 5.2.21 'bash --version' \
+    'OpenSSH Client' 9.6p1 'ssh -V' \
+    'OpenSSH Server' 9.7p12 'sshd -V' \
+    Python3 3.12.3 'python3 --version' \
+    systemd 255 'systemctl --version')
+[[ $inventory == *"$expected"* && $inventory != *'Missing'* ]] || fail 'Inventory rows'
+require_line "$inventory" 'Total components found: 5'
+grep -E '^(COMPONENT|Bash|OpenSSH|Python3|systemd|Total components)' <<< "$inventory"
+
+# Check details, ordering and counts independently of any host checks.
+review_permissions() { :; }
+review_writable_files() { :; }
+review_services() { :; }
+review_schedules() { :; }
+empty=$(review_summary)
+require_line "$empty" 'Total findings: 0'
+for severity in CRITICAL HIGH MEDIUM; do
+    require_line "$empty" "### $severity (0) ###"
 done
+review_schedules() { record_finding HIGH 'Sample B'; }
+one=$(review_summary)
+require_line "$one" '### HIGH (1) ###'
+require_line "$one" '[HIGH] Sample B'
+require_line "$one" 'Total findings: 1'
+review_permissions() {
+    record_finding MEDIUM 'Sample C'
+    record_finding CRITICAL 'Sample A' $'Supporting detail A\nSecond line [HIGH]'
+}
+review_services() { record_finding HIGH 'Sample D'; }
+summary=$(review_summary)
+for line in '### CRITICAL (1) ###' '### HIGH (2) ###' '### MEDIUM (1) ###' \
+            '    Supporting detail A' '    Second line [HIGH]' 'Total findings: 4'; do
+    require_line "$summary" "$line"
+done
+titles=$(grep '^\[' <<< "$summary")
+[[ $titles == $'[CRITICAL] Sample A\n[HIGH] Sample B\n[HIGH] Sample D\n[MEDIUM] Sample C' ]] || fail 'Row order or duplicate'
+[[ $(review_summary) == "$summary" ]] || fail 'Counts leaked across runs'
+printf '%s\n' "$summary"
+
+# Exercise report publication with no collectors, even under a permissive umask.
+# Keep the production call order, replacing only the host-facing sections.
+debug_info() { :; }
+system_info() { :; }
+user_info() { :; }
+environmental_info() { :; }
+job_info() { :; }
+networking_info() { :; }
+services_info() { :; }
+software_configs() { :; }
+interesting_files() { :; }
+docker_checks() { :; }
+umask 000
+report="$work/private report"
+write_report "$report" > "$work/terminal"
+quiet_report=$(<"$report")
+[[ ! -s $work/terminal && $quiet_report == *"$inventory"*"$summary"*'=== SCAN COMPLETE ==='* ]] || fail 'Quiet output'
+[[ $(stat -c %a "$report") == 600 ]] || fail 'Report permissions'
+QUIET_MODE=0
+write_report "$work/normal" > "$work/terminal"
+cmp "$work/normal" "$work/terminal" || fail 'Terminal output did not match report'
+[[ $(<"$work/normal") == *"$summary"* ]] || fail 'Normal summary differed from quiet summary'
+[[ $(stat -c %a "$work/normal") == 600 ]] || fail 'Normal report permissions'
+ln -s "$work/missing" "$work/link"
+call_each() { echo changed; }
+for dest in "$report" "$work/link" "$work/missing-dir/file"; do
+    if write_report "$dest" >/dev/null 2>&1; then fail "Unexpected write to $dest"; fi
+done
+[[ $(<"$report") == "$quiet_report" && ! -e $work/missing ]] || fail 'Unsafe overwrite'
+call_each() { echo partial; return 1; }
+if write_report "$work/partial" >/dev/null 2>&1; then fail 'Failed writer accepted'; fi
+[[ ! -e $work/partial ]] || fail 'Partial report was published'
+call_each() { echo concurrent > "$work/race"; echo 'late report'; }
+if write_report "$work/race" >/dev/null 2>&1; then fail 'Race overwrote destination'; fi
+[[ $(<"$work/race") == concurrent ]] || fail 'Concurrent report changed'
+if compgen -G "$work/*.tmp.*" >/dev/null; then fail 'Temporary report left behind'; fi
+printf '\nPASS: inventory, summary, private reports and collision handling\n'

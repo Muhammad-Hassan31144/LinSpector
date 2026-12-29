@@ -15,48 +15,62 @@ LinSpector is a single Bash script for reviewing a Linux host in an authorized l
 
 Built on [LinEnum by rebootuser](https://github.com/rebootuser/LinEnum), LinSpector checks access to selected files before reading them, limits some filesystem searches and reuses observations in a severity summary.
 
-> [!WARNING]
-> **Keep live reports private.** Version 1.7.0 can record environment values, process arguments and readable password hashes. A normal run also invokes sudo and tries MySQL logins. The offline demo below skips host collection and authentication.
+> [!IMPORTANT]
+> **Keep reports private.** They can contain usernames, network settings, policy details and sensitive file paths. LinSpector omits password fields, shadow and htpasswd contents, full process arguments and environment dumps. It no longer attempts MySQL logins or tests sudo authorization.
 
 ## Offline demo
 
-From the repository root, run the demo with Bash and standard Linux text utilities.
+Run the regression tests from the repository root. They use synthetic data and temporary files, without scanning the host.
 
 ```bash
 bash tests/demo.sh
 ```
 
-The demo loads the report functions from [Linspector.sh](Linspector.sh) and supplies fictional data. It checks that the inventory sorts the rows, keeps the source beside each version and omits components with no version.
+The demo checks the real inventory formatter against sample version banners. Each component occupies one row, even when a command reports several numbers.
 
 ```text
 COMPONENT            | VERSION         | SOURCE
 Bash                 | 5.2.21          | bash --version
+OpenSSH Client       | 9.6p1           | ssh -V
+OpenSSH Server       | 9.7p12          | sshd -V
 Python3              | 3.12.3          | python3 --version
-Total components found: 2
+systemd              | 255             | systemctl --version
+Total components found: 5
 ```
 
-### Why can a report show a finding and count zero?
+### One record, one count
 
-When the demo passes one synthetic observation through the v1.7.0 summary, the report contains both of these lines.
+In 1.7.0 a report could print a finding and still count zero. The [original demo](https://github.com/Muhammad-Hassan31144/LinSpector/blob/3c5f8b8/tests/demo.sh) reproduced the bug. The current script groups complete records in Bash arrays. Section counts and the final total come from those same arrays.
+
+The example below deliberately puts `[HIGH]` in a detail line. It stays part of Sample A and contributes no extra finding.
 
 ```text
+### CRITICAL (1) ###
 [CRITICAL] Sample A
-[✓] Total findings: 0 - No obvious privilege escalation vectors
+    Supporting detail A
+    Second line [HIGH]
+
+### HIGH (2) ###
+[HIGH] Sample B
+[HIGH] Sample D
+
+### MEDIUM (1) ###
+[MEDIUM] Sample C
+
+Total findings: 4
 ```
 
-The summary filters a function's output through a Bash pipeline. The heading survives the filter, but the counter changes in a subshell. The parent still sees zero.
-
-**Treat the totals and severity labels as unreliable.** A successful demo reproduces the known defects. The [engineering review](docs/review.md) traces a separate exit-status bug and two version parsing errors to specific source lines.
+**Severity indicates review priority.** Counts cover the observations displayed. A zero total cannot establish that a host is secure. The report omits exploit commands and leaves patch status unverified. See the [engineering review](docs/review.md) for the original failure cases and remaining limits.
 
 ## Inside the report
 
-| Section | What a reviewer can learn | Limit in v1.7.0 |
+| Section | What a reviewer can learn | Coverage limits |
 | --- | --- | --- |
 | Host and accounts | Which release, user and groups provided the context | Only selected permission failures have explicit skip messages |
 | Services and schedules | Which processes, timers and jobs were visible | Missing utilities can leave gaps without warnings |
 | Networking | Which interfaces, routes and listening sockets were visible | Output varies with the utilities installed |
 | File permissions | Which paths appeared in sampled permission checks | Search depth and result limits vary by check |
-| Software inventory | Which selected tools returned version strings | Client versions can differ from server versions, and some suffixes are lost |
+| Software inventory | Which selected tools returned version strings | Client versions can differ from server versions and package builds |
 
 <details>
 <summary><strong>Command-line behavior and report handling</strong></summary>
@@ -66,11 +80,12 @@ Use <code>bash Linspector.sh -h</code> to inspect the help text without starting
 | Option | Behavior |
 | --- | --- |
 | `-i` | Adds the version inventory to a full run. There is no inventory-only mode. |
-| `-r` | Adds a date suffix to the supplied name. Reusing the same name on the same day normally appends to the file. An unwritable directory can redirect the report to the home directory. |
-| `-q` | Requires a report name. Replaces the file on reuse and suppresses some diagnostics. Authentication attempts still occur. |
-| `-t`, `-k` | Expand file inspection and can expose additional sensitive data. |
-| `-f` | Removes configurable delays. The normal startup pause remains. |
-| `-s`, `-e` | Incomplete. Do not enter a password. The export option does not populate its directory. |
+| `-r` | Creates an owner-only report with a `-DD-MM-YY` suffix. Choose a new name for each run. Existing files, symlinks and unavailable directories are refused. |
+| `-q` | Requires a report name. Suppresses standard output. Errors can still reach the terminal. |
+| `-t`, `-k` | Expand file inspection and can expose additional sensitive paths. |
+| `-f` | Sets the configurable delays to zero. |
+
+The former `-s` and `-e` options now exit with an error before collection. Report creation uses `mktemp`, `tee` and `ln -T`. Choose a private directory on a filesystem that supports hard links. The final report appears only after the output pipeline succeeds.
 
 Use only disposable lab data. Keep raw reports out of commits, issue attachments and screenshots.
 

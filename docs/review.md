@@ -2,6 +2,14 @@
 
 [VERIFIED] Source baseline [e647c66](https://github.com/Muhammad-Hassan31144/LinSpector/blob/e647c66fa1f1e3cace5abf5b5fc8b22232e2db83/Linspector.sh). References below use line numbers from that revision. The review covers code paths and isolated examples. No host scan was run.
 
+## Fixes since the review
+
+[VERIFIED] The working version replaces the filtered summary with complete configuration review records. Section sizes and the total come from the same arrays. The offline suite checks empty, single and mixed reports, multiline detail, repeated rendering, OpenSSH suffixes and systemd banners.
+
+The script no longer prompts for a password, tests sudo authorization, attempts MySQL logins or prints exploit commands. It omits version-only vulnerability verdicts and several sensitive fields. Both report modes now refuse destination collisions and publish private files. The two incomplete options `-s` and `-e` fail explicitly.
+
+Run `bash tests/demo.sh` to verify the current behavior. The [original regression example](https://github.com/Muhammad-Hassan31144/LinSpector/blob/3c5f8b8/tests/demo.sh) and all line numbers below describe **1.7.0**.
+
 ## Independent assessment
 
 I would publish this as a Linux reporting project with a case study in Bash correctness. I would hold off on recommending it for production. Report privacy and authentication side effects matter even if nobody reads the summary.
@@ -17,9 +25,9 @@ I would publish this as a Linux reporting project with a case study in Bash corr
 
 The strongest part is the inventory's **component, version, source** model (192–199). It gives a reviewer a way to question a value. The main design weakness is using formatted terminal text to represent evidence, severity and state simultaneously.
 
-## Reproducing the observations
+## Reproducing the original observations
 
-[VERIFIED] Run `bash tests/demo.sh` from the repository root. The fixture extracts five named functions from the source. It substitutes the host, time, version responses and all summary inputs. This keeps the example independent of local accounts, services and installed software versions.
+[VERIFIED] At commit `3c5f8b8`, run `bash tests/demo.sh` from the repository root. That fixture extracts five named functions from the source. It substitutes the host, time, version responses and all summary inputs. This keeps the example independent of local accounts, services and installed software versions.
 
 | Test | Expected behavior | Observed in 1.7.0 |
 | --- | --- | --- |
@@ -55,7 +63,7 @@ The last two tests exercise the actual summary with stand-in functions. They iso
 
 ## Release priorities
 
-These are proposed changes. The reviewed script remains at 1.7.0.
+These were the priorities from the original review. Authentication, private report creation and count consistency have been addressed. Explicit coverage states, broader version fixtures, CI and reproducible performance measurements remain open.
 
 | Order | Change | Acceptance test | Operational concern |
 | --- | --- | --- | --- |
